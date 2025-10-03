@@ -1,0 +1,122 @@
+import React, { useEffect, useState } from 'react'
+
+// Ad-free CapCut Live Dashboard (prototype) // - Tailwind CSS utility classes assumed available // - Default export React component // - Expects a backend endpoint at /api/trending that returns JSON like: //   { items: [{ id, title, creators, useCount, thumbnail, previewVideo, capcutUrl, lastSeen }] } // - Auto-refreshes and shows "live" badges; no ads anywhere
+
+export default function CapCutLiveDashboard() { const [items, setItems] = useState([]) const [loading, setLoading] = useState(true) const [error, setError] = useState(null) const REFRESH_MS = 30000 // 30s
+
+async function fetchData() { setLoading(true) setError(null) try { const res = await fetch('/api/trending') if (!res.ok) throw new Error(HTTP ${res.status}) const json = await res.json() setItems(json.items || []) } catch (e) { setError(e.message) } finally { setLoading(false) } }
+
+useEffect(() => { fetchData() const t = setInterval(fetchData, REFRESH_MS) return () => clearInterval(t) }, [])
+
+return ( <div className="min-h-screen bg-slate-50 p-6"> <header className="mb-6 flex items-center justify-between"> <h1 className="text-2xl font-extrabold">CapCut Live — Ad-free Dashboard</h1> <div className="text-sm text-slate-600">Auto-updates every 30s • No ads • Self-hosted</div> </header>
+
+<main>
+    <section className="mb-4 flex gap-2 items-center">
+      <div className="rounded-full bg-emerald-100 text-emerald-800 px-3 py-1 text-sm font-medium">LIVE</div>
+      <div className="text-sm text-slate-600">Showing top trending templates right now</div>
+    </section>
+
+    {error && (
+      <div className="mb-4 rounded-md bg-red-50 p-4 text-red-700">Error: {error}</div>
+    )}
+
+    {loading && !items.length ? (
+      <div className="text-slate-500">Loading trending templates…</div>
+    ) : (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {items.map((it) => (
+          <article key={it.id} className="rounded-2xl bg-white p-4 shadow-sm">
+            <div className="relative mb-3 h-44 overflow-hidden rounded-lg bg-slate-100 flex items-center justify-center">
+              {it.previewVideo ? (
+                <video src={it.previewVideo} className="h-full w-full object-cover" autoPlay loop muted playsInline />
+              ) : it.thumbnail ? (
+                <img src={it.thumbnail} alt={it.title} className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full items-center justify-center text-sm text-slate-400">No preview</div>
+              )}
+              <div className="absolute right-3 top-3 rounded-full bg-black/60 px-2 py-1 text-xs text-white">#{it.rank || '-'}</div>
+            </div>
+
+            <h2 className="mb-1 text-lg font-semibold">{it.title}</h2>
+            <p className="mb-2 text-sm text-slate-500">By {it.creators || 'Unknown'}</p>
+
+            <div className="mb-3 flex items-center justify-between">
+              <div className="text-sm text-slate-700">Used: <span className="font-medium">{it.useCount?.toLocaleString() ?? '-'}</span></div>
+              <div className="text-xs text-slate-500">Updated: {it.lastSeen ? new Date(it.lastSeen).toLocaleString() : '—'}</div>
+            </div>
+
+            <div className="flex gap-2">
+              <a href={it.capcutUrl || '#'} target="_blank" rel="noreferrer" className="flex-1 rounded-lg border px-3 py-2 text-center text-sm font-medium">Open in CapCut</a>
+              <button onClick={() => navigator.clipboard.writeText(it.capcutUrl || '')} className="rounded-lg bg-slate-800 px-3 py-2 text-sm text-white">Copy Link</button>
+            </div>
+          </article>
+        ))}
+      </div>
+    )}
+
+    <footer className="mt-8 text-sm text-slate-500">
+      Note: this is an ad-free, self-hosted prototype. To make it truly live you need a small backend that polls an authorized data source (CapCut API or a permitted aggregator). Avoid scraping without permission.
+    </footer>
+  </main>
+</div>
+
+) }
+
+/* ---------------- Server-side example (Next.js API route) ----------------
+
+// File: /pages/api/trending.js
+
+import fetch from 'node-fetch'
+
+// This example shows a minimal serverless route that serves cached trending items. // Replace DATA_SOURCE_URL with the official API/endpoint you have access to. // Set env var DATA_SOURCE_URL and optionally AUTH_TOKEN.
+
+let cached = { items: [], ts: 0 } const CACHE_TTL = 25 * 1000 // 25 seconds
+
+export default async function handler(req, res) { const now = Date.now() if (now - cached.ts < CACHE_TTL) return res.json(cached)
+
+try { const dataRes = await fetch(process.env.DATA_SOURCE_URL, { headers: process.env.AUTH_TOKEN ? { Authorization: Bearer ${process.env.AUTH_TOKEN} } : {} }) if (!dataRes.ok) throw new Error('upstream error') const data = await dataRes.json()
+
+// normalize upstream data into { items: [...] }
+const items = (data.items || data.templates || []).slice(0, 50).map((t, i) => ({
+  id: t.id || `t-${i}`,
+  title: t.title || t.name || 'Untitled',
+  creators: t.creator_name || t.author || '',
+  useCount: t.use_count || t.plays || 0,
+  thumbnail: t.thumbnail_url || t.cover || null,
+  previewVideo: t.preview_url || t.video || null,
+  capcutUrl: t.url || t.link || null,
+  lastSeen: t.updated_at || Date.now(),
+  rank: i + 1
+}))
+
+cached = { items, ts: now }
+res.setHeader('Cache-Control', 'public, s-maxage=20, stale-while-revalidate=60')
+return res.json({ items })
+
+} catch (e) { console.error(e) return res.status(502).json({ items: cached.items || [] }) } }
+
+---------------- Deployment / How-to (short)
+
+1. Create a new Next.js app and drop the React component into a page (e.g., pages/index.js) and the API route at pages/api/trending.js.
+
+
+2. Set env var DATA_SOURCE_URL to an authorized CapCut/tracking endpoint or to your aggregator.
+
+
+3. Deploy to Vercel (free tier works). Vercel will run serverless function for /api/trending.
+
+
+4. Configure a server-side poller or use Vercel Cron (or GitHub Actions) to refresh cached data if needed.
+
+
+5. Do NOT include any ad scripts or third-party ad libs. Host on your domain and serve over HTTPS.
+
+
+
+---------------- Legal note
+
+Avoid scraping CapCut/TikTok without permission — prefer official APIs/partnerships or public aggregator feeds.
+
+If you need help hooking an official data source, I can suggest approaches. */
+
+
